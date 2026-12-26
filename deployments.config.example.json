@@ -1,0 +1,7 @@
+{
+  "my-repository": {
+    "project": "my-gcp-project",
+    "region": "asia-northeast1",
+    "service": "my-cloud-run-service"
+  }
+}

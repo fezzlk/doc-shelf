@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>資料の一覧</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/style.css">
+<script id="documents" type="application/json">{{ documents | tojson }}</script>
+<script src="/static/index.js" defer></script>
+</head>
+<body>
+<main class="shelf">
+  <h1>資料の一覧</h1>
+  <div class="controls">
+    <div class="tabs" role="group" aria-label="資料の種類">
+      <button type="button" data-category="design">設計資料</button>
+      <button type="button" data-category="report">調査報告</button>
+      <button type="button" data-category="idea">提案</button>
+    </div>
+    <select id="project" aria-label="プロジェクト"></select>
+    <input id="search" type="search" placeholder="題名・ファイル名で探す" aria-label="題名・ファイル名で探す">
+  </div>
+  {% for problem in problems %}
+  <p class="problem">{{ problem }}</p>
+  {% endfor %}
+  <p id="count" class="muted" aria-live="polite"></p>
+  <ul id="list"></ul>
+</main>
+</body>
+</html>

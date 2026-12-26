@@ -1,0 +1,13 @@
+name: Design docs check
+description: Fail when code described by a design document changes without the document.
+inputs:
+  base:
+    description: Commit or branch to compare with
+    default: origin/${{ github.base_ref }}
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        BASE: ${{ inputs.base }}
+      run: python3 "$GITHUB_ACTION_PATH/design_docs.py" --base "$BASE"
