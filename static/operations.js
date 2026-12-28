@@ -42,12 +42,13 @@ const views = {
 function detail(p, focus) {
   const row = (state, title, words, hit) => `<li class="${hit ? "hit" : ""}">${mark(state)}<span>${esc(title)}</span><span class="${state === "done" ? "" : "sub"}">${esc(words)}</span></li>`;
   const setup = p.setup ? `<section><h3>整備</h3><ul>${p.setup.map(([s, d], k) => row(s, ITEMS[k], d, String(k) === focus)).join("")}</ul></section>` : "";
+  const checks = p.checks.length ? `<section><h3>チェックリスト</h3>${p.checks.map(c => `<details><summary>${esc(c.title)}</summary><ul>${c.items.map(([title, state, words]) => row(state, title, words)).join("")}</ul></details>`).join("")}</section>` : "";
   const run = p.jobs.length ? `<section><h3>この Mac で動くもの</h3><ul>${p.jobs.map(([a, b, s]) => row(s, a, b)).join("")}</ul></section>` : "";
   const note = p.use_note ? `<p class="sub">${esc(p.use_note)}</p>` : "";
   const use = p.log ? `<section><h3>直近7日の利用</h3>${p.use ? `<p>${Object.entries(p.use).map(([k, v]) => `${esc(k)} ${n(v)}件`).join("、") || "ありません"}</p>` : ""}${note}</section>` : "";
   const cut = p.errors && p.error_count > p.errors.length ? `<p class="sub">新しい${p.errors.length}件だけを出しています</p>` : "";
   const failed = p.errors ? `<section class="errs"><h3>直近7日のエラー</h3>${p.errors.length ? `<ul>${p.errors.map(e => `<li><span>${esc(e.time.slice(5).replace("-", "/"))}　${e.status}${e.where ? `　${esc(e.where)}` : ""}</span><code>${esc(e.method)} ${esc(e.path)}</code></li>`).join("")}</ul>${cut}<p>${out("ログを開く", p.log, "under")}</p>` : "<p>ありません</p>"}</section>` : "";
-  more.innerHTML = `<div class="in"><button type="button" class="close">閉じる</button><div><h2>${esc(p.name)}</h2><p class="sub">${esc(p.stage)}${p.touched ? `・${esc(p.touched.replaceAll("-", "/"))} に更新` : ""}</p></div>${links(p)}${focus === "err" ? failed + setup + run + use : setup + run + use + failed}${p.folder ? `<section><h3>フォルダ</h3><code>${esc(p.folder)}</code></section>` : ""}</div>`;
+  more.innerHTML = `<div class="in"><button type="button" class="close">閉じる</button><div><h2>${esc(p.name)}</h2><p class="sub">${esc(p.stage)}${p.touched ? `・${esc(p.touched.replaceAll("-", "/"))} に更新` : ""}</p></div>${links(p)}${focus === "err" ? failed + setup + checks + run + use : setup + checks + run + use + failed}${p.folder ? `<section><h3>フォルダ</h3><code>${esc(p.folder)}</code></section>` : ""}</div>`;
   more.showModal();
   more.scrollTop = 0;
 }

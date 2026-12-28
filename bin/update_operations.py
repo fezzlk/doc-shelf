@@ -32,9 +32,14 @@ class Disabled(Exception):
     """The project does not use this API, so there is nothing to show."""
 
 
-def get(url, token=None, body=None):
-    """The token goes through stdin so that it never shows in the process list."""
+def get(url, token=None, body=None, project=None):
+    """The token goes through stdin so that it never shows in the process list.
+
+    Some APIs look at the project of the sign-in unless "project" names another.
+    """
     header = 'header = "Authorization: Bearer %s"\n' % token if token else ""
+    if project:
+        header += 'header = "X-Goog-User-Project: %s"\n' % project
     send = ("--json", json.dumps(body)) if body else ()
     for wait in (5, 20, None):
         data = json.loads(run(

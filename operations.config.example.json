@@ -1,6 +1,6 @@
 {
   "products": {
-    "my-gcp-project/my-service": {"name": "画面に出す名前", "database": "本番のFirestoreデータベース（プロジェクトに複数あるとき）", "links": [["管理画面", "https://example.com/admin"]], "domain": "example.com"},
+    "my-gcp-project/my-service": {"private": false, "name": "画面に出す名前", "database": "本番のFirestoreデータベース（プロジェクトに複数あるとき）", "links": [["管理画面", "https://example.com/admin"]], "domain": "example.com"},
     "my-tool": {"links": [["開く", "http://localhost:8790/"]]},
     "my-old-app": {"stage": "終了"},
     "my-notes": {"hide": true}
