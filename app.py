@@ -26,6 +26,7 @@ from starlette.templating import Jinja2Templates
 
 from check.design_docs import ManifestError
 from living import Living, living_documents, local_time, read_deployments, read_file, readable
+from operations import read_operations
 
 HERE = Path(__file__).parent
 
@@ -218,6 +219,7 @@ def render_markdown(text: str) -> str:
 
 def create_app(
     root: Path, display_root: str, hosts: list[str], vendor: Path, deployments_file: Path,
+    operations_file: Path,
 ) -> Starlette:
     templates = Jinja2Templates(directory=HERE / "templates")
     fresh = {"Cache-Control": "no-cache"}
@@ -227,6 +229,10 @@ def create_app(
         found = collect(root, display_root, read_deployments(deployments_file), problems)
         return templates.TemplateResponse(request, "index.html", {
             "documents": [asdict(d) for d in found], "problems": problems}, headers=fresh)
+
+    def operations(request):
+        return templates.TemplateResponse(
+            request, "operations.html", read_operations(operations_file), headers=fresh)
 
     def page(request, name, project, shown_path, content, title, version=""):
         return templates.TemplateResponse(request, "document.html", {
@@ -281,6 +287,7 @@ def create_app(
     return Starlette(
         routes=[
             Route("/", index),
+            Route("/ops", operations),
             Route("/d/{path:path}", document),
             Route("/v/{repo}/{commit}/{path:path}", version),
             Mount("/static", StaticFiles(directory=HERE / "static")),
@@ -299,4 +306,5 @@ def from_environment() -> Starlette:
         [host.strip() for host in hosts if host.strip()],
         Path(os.environ.get("VENDOR_DIR", "/opt/vendor")),
         Path(os.environ.get("DEPLOYMENTS_FILE", "/state/deployments.json")),
+        Path(os.environ.get("OPERATIONS_FILE", "/state/operations.json")),
     )

@@ -2,3 +2,4 @@
 __pycache__/
 .pytest_cache/
 deployments.config.json
+operations.config.json

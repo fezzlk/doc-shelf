@@ -1,0 +1,8 @@
+{
+  "names": {
+    "my-gcp-project/my-service": "画面に出す名前"
+  },
+  "pages": [
+    {"repository": "owner/my-site", "url": "https://owner.github.io/my-site/"}
+  ]
+}

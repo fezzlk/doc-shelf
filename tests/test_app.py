@@ -38,7 +38,8 @@ def root(tmp_path):
 
 @pytest.fixture
 def client(root, tmp_path):
-    app = create_app(root, "/home/me/repos", ["testserver"], tmp_path / "vendor", tmp_path / "state.json")
+    app = create_app(root, "/home/me/repos", ["testserver"], tmp_path / "vendor", tmp_path / "state.json",
+                     tmp_path / "operations.json")
     return TestClient(app)
 
 

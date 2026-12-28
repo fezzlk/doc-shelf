@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>運用</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<main class="shelf wide">
+  <nav class="pages" aria-label="ページ"><a href="/">資料</a><a href="/ops" aria-current="page">運用</a></nav>
+  <h1>運用</h1>
+  {% if problem %}
+  <p class="problem">{{ problem }} Macで <code>bin/update_operations.py</code> を実行してください。</p>
+  {% else %}
+  <p class="{{ 'problem' if old else 'muted' }}">{{ products | length }}件・{{ checked }} に確認{% if old %}（1時間以上、更新されていません）{% endif %}</p>
+  {% for line in unread %}<p class="problem">{{ line }}</p>{% endfor %}
+  <table class="operations">
+    <thead><tr>
+      <th>プロダクト</th><th>リポジトリ</th><th>動いている版</th><th>直近のビルド</th><th>7日間のアクセス</th><th>監視</th><th>ログ</th>
+    </tr></thead>
+    <tbody>
+    {% for p in products %}
+    <tr>
+      <td class="product">
+        <strong>{{ p.name }}</strong>
+        {% for url in p.urls %}<a href="{{ url }}">{{ url | replace("https://", "") | trim("/") }}</a>{% endfor %}
+        <span class="muted">{{ p.place }}{% if p.cloud and not p.own_domain %}・独自ドメインなし{% endif %}</span>
+        {% for line in p.attention %}<span class="warn">{{ line }}</span>{% endfor %}
+      </td>
+      <td data-label="リポジトリ">
+        {% for t in p.triggers or [] %}
+        {% if t.repository %}<a href="https://github.com/{{ t.repository }}">{{ t.repository.split("/")[1] }}</a>{% else %}<span>不明</span>{% endif %}
+        <span class="muted">{{ t.branch }} から自動</span>
+        {% else %}<span class="muted">{{ "未確認" if p.triggers is none else "自動デプロイなし" }}</span>{% endfor %}
+      </td>
+      <td data-label="動いている版">
+        <span>{{ p.deployed or "未確認" }}</span>
+        {% if p.commit %}<code>{{ p.commit }}</code>{% endif %}
+        {% if p.undeployed %}<span>mainに未デプロイ {{ p.undeployed }}件</span>
+        {% elif p.undeployed == 0 %}<span class="muted">mainと同じ</span>
+        {% else %}<span class="muted">{{ p.git_note or "mainとの差は未確認" }}</span>{% endif %}
+      </td>
+      <td data-label="直近のビルド">
+        {% for t in p.triggers or [] %}
+        {% if t.label %}<span class="{{ 'warn' if t.failed }}">{{ t.label }}</span><span class="muted">{{ t.built }}</span>{% else %}<span class="muted">—</span>{% endif %}
+        {% else %}<span class="muted">—</span>{% endfor %}
+      </td>
+      <td data-label="7日間のアクセス">
+        {% if p.requests %}<span>{{ "{:,}".format(p.requests.total) }}件</span>
+        <span class="{{ 'warn' if p.requests.errors else 'muted' }}">5xx {{ "{:,}".format(p.requests.errors) }}件</span>
+        {% else %}<span class="muted">{{ "未確認" if p.cloud else "対象外" }}</span>{% endif %}
+      </td>
+      <td data-label="監視">
+        {% if p.monitoring %}
+        {% for name in p.monitoring.uptime %}<span>死活: {{ name }}</span>{% endfor %}
+        {% for name in p.monitoring.alerts %}<span>通知: {{ name }}</span>{% endfor %}
+        {% if not p.monitoring.uptime and not p.monitoring.alerts %}<span class="muted">なし</span>{% endif %}
+        {% else %}<span class="muted">{{ "未確認" if p.cloud else "対象外" }}</span>{% endif %}
+      </td>
+      <td data-label="ログ">
+        {% if p.logs %}<a href="{{ p.logs }}">開く</a><span class="muted">{{ p.retention ~ "日保存" if p.retention else "保存日数は未確認" }}</span>
+        {% else %}<span class="muted">対象外</span>{% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+</main>
+</body>
+</html>
