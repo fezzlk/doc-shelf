@@ -25,12 +25,17 @@ function columns(cards) {
   }
   return all.map(c => `<div>${c.html}</div>`).join("");
 }
+const narrow = matchMedia("(max-width:900px)");
 const views = {
-  table: () => `<table class="t"><thead><tr><th class="l">名前</th><th class="l">開く</th>${ITEMS.map(x => `<th>${x}</th>`).join("")}<th class="r">アクセス</th><th class="r">エラー</th></tr></thead><tbody>${products.map((p, i) => `<tr>
-    <td class="l">${name(p, i)}<br><span class="stage">${esc(p.stage)}</span></td><td class="l">${links(p)}</td>
-    ${p.setup ? p.setup.map(([s, d], k) => `<td><button type="button" class="cell" data-i="${i}" data-f="${k}" title="${esc(d)}" aria-label="${ITEMS[k]} ${WORD[s]}">${mark(s)}</button></td>`).join("") : `<td class="jobs sub" colspan="${ITEMS.length}">${jobs(p)}</td>`}
-    <td class="r num">${access(p)}</td><td class="r">${errors(p, i, `<span class="zero">0</span>`)}</td>
-    <td class="phone"><div>${name(p, i)} <span class="stage">${esc(p.stage)}${access(p) ? `・アクセス ${access(p)}` : ""}</span></div>${links(p)}${list(p, i)}${p.jobs.length ? `<p class="sub">${jobs(p)}</p>` : ""}${p.error_count ? `<div>${errors(p, i, "")}</div>` : ""}</td></tr>`).join("")}</tbody></table>`,
+  table: () => {
+    // On a phone the marks come first, and the links are reached by scrolling sideways.
+    const row = (first, open, middle, last) => narrow.matches ? first + middle + last + open : first + open + middle + last;
+    const head = row(`<th class="l who">名前</th>`, `<th class="l">開く</th>`, ITEMS.map(x => `<th><span>${x}</span></th>`).join(""), `<th class="r">アクセス</th><th class="r">エラー</th>`);
+    return `<div class="scroll" tabindex="0" role="region" aria-label="持ち物の表"><table class="t"><thead><tr>${head}</tr></thead><tbody>${products.map((p, i) => `<tr>${row(
+      `<td class="l who">${name(p, i)}<br><span class="stage">${esc(p.stage)}</span></td>`, `<td class="l">${links(p)}</td>`,
+      p.setup ? p.setup.map(([s, d], k) => `<td><button type="button" class="cell" data-i="${i}" data-f="${k}" title="${esc(d)}" aria-label="${ITEMS[k]} ${WORD[s]}">${mark(s)}</button></td>`).join("") : `<td class="jobs sub" colspan="${ITEMS.length}">${jobs(p)}</td>`,
+      `<td class="r num">${access(p)}</td><td class="r">${errors(p, i, `<span class="zero">0</span>`)}</td>`)}</tr>`).join("")}</tbody></table></div>`;
+  },
   cards: () => `<div class="g">${columns(products.map((p, i) => [p.setup ? 10 : 5, `<section class="c"><div class="top">${name(p, i)}<span class="stage">${esc(p.stage)}</span></div>${links(p)}${list(p, i)}${p.jobs.length ? `<p class="jobs sub">${jobs(p)}</p>` : ""}
     ${access(p) ? `<div class="foot"><span><b>${access(p)}</b> <span class="sub">アクセス</span></span>${errors(p, i, `<span class="sub">エラーなし</span>`)}</div>` : ""}</section>`]))}</div>`,
   compact: () => `<div class="k"><div class="legend"><span><i class="done"></i>済</span><span><i class="missing"></i>未</span><span><i class="none"></i>対象外</span><span><i class="unknown"></i>未確認</span><span>左から ${ITEMS.join("、")}</span></div>${products.map((p, i) => `<section class="row"><span class="ico" aria-hidden="true">${esc([...p.name][0].toUpperCase())}</span>
@@ -89,6 +94,7 @@ if (main) {
     else if (b.dataset.i) detail(products[b.dataset.i], b.dataset.f);
     else if (b.classList.contains("close")) more.close();
   });
+  narrow.addEventListener("change", () => view === "table" && draw());
   addEventListener("resize", () => view === "cards" && count() !== drawn && draw());
   draw();
 }

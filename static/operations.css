@@ -77,11 +77,16 @@ summary{min-height:48px;display:flex;align-items:center;justify-content:space-be
 code{font-family:ui-monospace,Menlo,monospace;font-size:13px;overflow-wrap:anywhere}
 .under{text-decoration:underline;text-underline-offset:3px}
 
-.phone{display:none}
 @media(max-width:900px){
   .wrap{padding:12px 16px 40px}.pick button{min-height:40px;padding:0 14px}h1{font-size:24px}
-  .t,.t tbody{display:block}.t thead,.t td{display:none}.t tr{display:block;border-bottom:1px solid var(--line);padding:18px 0}
-  .t td.phone{display:grid;gap:12px;text-align:left;border:0;padding:0;background:none!important}
+  .scroll{overflow:auto;max-height:calc(100dvh - 8px);margin:0 -16px;border-top:1px solid var(--line)}
+  .t{border-collapse:separate;border-spacing:0}.t th,.t td{padding:0}
+  .t th{height:96px;vertical-align:bottom;padding-bottom:8px}.t th span{writing-mode:vertical-rl;letter-spacing:.02em}
+  .t .who{position:sticky;left:0;z-index:1;width:126px;min-width:126px;max-width:126px;padding:7px 6px 7px 16px;background:var(--page);border-right:1px solid var(--line)}.t th.who{z-index:3;padding-bottom:8px}
+  .t .name{font-size:13.5px;line-height:1.35;overflow-wrap:anywhere}.t .stage{font-size:11px}
+  .t tr:hover td.who{background:var(--page)}
+  .t .cell{width:30px;height:52px}.t .jobs{font-size:12px;line-height:1.45;padding:6px 10px}
+  .t .r{padding:0 12px}.t th.r,.t th.l{padding-bottom:8px}.t td.l:not(.who){padding:0 16px 0 6px}.t .links{flex-wrap:nowrap}
   .links>*{min-height:40px;padding:0 13px}
   .g>div{gap:12px}.c{padding:18px;border-radius:18px}
   .k .row{grid-template-columns:40px minmax(0,1fr) auto;gap:8px 12px;padding:14px 0;margin:0;border-radius:0;border-bottom:1px solid var(--line)}.k .ico{width:40px;height:40px}
