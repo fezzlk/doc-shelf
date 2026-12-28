@@ -20,7 +20,8 @@ class World:
         self.state = tmp_path / "deployments.json"
         self.repo = Repo(self.root / "alpha")
         self.client = TestClient(create_app(
-            self.root, "/r", ["testserver"], tmp_path / "vendor", self.state))
+            self.root, "/r", ["testserver"], tmp_path / "vendor", self.state,
+            tmp_path / "operations.json"))
 
     def publish(self, message="change", **files):
         """Commit on main and pretend it was pushed."""
