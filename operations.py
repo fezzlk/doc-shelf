@@ -1,24 +1,23 @@
 """What bin/update_operations.py recorded, prepared for the page.
 
-An answer older than an hour is shown as the last confirmed one, never as current.
+An answer older than an hour is shown as unconfirmed, never as current.
 """
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote
 
 from living import CONFIRMED_FOR, local_time
 
+DONE, MISSING, OUT_OF_SCOPE, UNKNOWN = "done", "missing", "none", "unknown"
+SETUP = ["ドメイン", "自動デプロイ", "ログ", "停止の通知", "エラーの通知", "バックアップ", "検証環境", "費用の上限"]
+MAX_INSTANCES = 10  # More than this is not a limit on the cost.
 FAILED = {"FAILURE", "INTERNAL_ERROR", "TIMEOUT", "EXPIRED"}
-STATUS = {
-    "SUCCESS": "成功", "FAILURE": "失敗", "INTERNAL_ERROR": "失敗（Cloud Build の異常）",
-    "TIMEOUT": "失敗（時間切れ）", "EXPIRED": "失敗（待ち時間切れ）", "CANCELLED": "取り消し",
-    "WORKING": "実行中", "QUEUED": "待機中", "PENDING": "待機中",
-}
-SECTIONS = {
-    "run": "本番の状態", "build": "ビルド", "requests": "アクセス数",
-    "monitoring": "監視", "logs": "ログ", "git": "未デプロイの変更",
-}
+DAYS = {"SUNDAY": "日", "MONDAY": "月", "TUESDAY": "火", "WEDNESDAY": "水",
+        "THURSDAY": "木", "FRIDAY": "金", "SATURDAY": "土"}
+JOBS = {"ok": (DONE, ""), "failed": (MISSING, "・前回は失敗"), "unloaded": (MISSING, "・登録されていない")}
+TRIAL = re.compile(r"-(verification|staging)$")
 
 
 def parse(value: str | None) -> datetime | None:
@@ -29,82 +28,224 @@ def shown(value: str | None) -> str:
     return local_time(parse(value)) if value else ""
 
 
-def log_link(run: dict) -> str | None:
-    if not run.get("project"):
-        return None
+def log_link(run: dict) -> str:
     query = (f'resource.type="cloud_run_revision"\nresource.labels.service_name="{run["service"]}"\n'
              f'resource.labels.location="{run["region"]}"')
     return f"https://console.cloud.google.com/logs/query;query={quote(query, safe='')}?project={quote(run['project'])}"
 
 
-def stale(item: dict, now: datetime) -> list[str]:
-    """Sections without a confirmed answer from the last hour."""
-    lines = []
-    for name, label in SECTIONS.items():
-        if name not in item:
-            continue
-        checked = parse(item[name].get("checked_at"))
-        if checked is None:
-            lines.append(f"{label}を確認できていません")
-        elif now - checked >= CONFIRMED_FOR:
-            lines.append(f"{label}は {local_time(checked)} の確認が最後です")
-    return lines
+def unconfirmed(section: dict | None, now: datetime) -> str:
+    """Why this section cannot be shown as current, or nothing."""
+    checked = parse((section or {}).get("checked_at"))
+    if checked is None:
+        return "まだ確認できていません"
+    return f"{local_time(checked)} の確認が最後です" if now - checked >= CONFIRMED_FOR else ""
 
 
-def product(item: dict, now: datetime) -> dict:
-    run, build = item["run"], item.get("build", {})
-    triggers = build.get("triggers")
-    requests, git = item.get("requests"), item.get("git", {})
-    attention = []
-    if requests and requests.get("errors"):
-        attention.append(f"サーバーエラー（5xx）が{requests['days']}日間で{requests['errors']:,}件")
-    for trigger in triggers or []:
-        if trigger["status"] in FAILED:
-            attention.append(f"直近のビルドが{STATUS[trigger['status']]}（{shown(trigger['built_at'])}）")
-        if trigger["disabled"]:
-            attention.append(f"自動デプロイが止めてあります（{trigger['name']}）")
-    if triggers is not None and len(triggers) > 1:
-        attention.append("自動デプロイのトリガーが重複: " + "、".join(t["name"] for t in triggers))
-    for domain in run.get("domains", []):
-        if not domain["ready"]:
-            reason = f"（{domain['reason']}）" if domain["reason"] else ""
-            attention.append(f"{domain['name']} が有効になっていません{reason}")
+# --- The setup of a product: each answer is (state, words) --------------------
+
+def domain(run: dict) -> tuple[str, str]:
+    ready = [d["name"] for d in run["domains"] if d["ready"]]
+    waiting = [f"{d['name']} が有効になっていません" for d in run["domains"] if not d["ready"]]
+    if ready or waiting:
+        return DONE if ready else MISSING, "、".join(ready + waiting)
+    return MISSING, "run.app のまま" if run.get("project") else "github.io のまま"
+
+
+def deployment(run: dict, triggers: list[dict], git: dict) -> tuple[str, str]:
+    active = [t for t in triggers if not t["disabled"]]
+    if not active:
+        return MISSING, "止めてあります" if triggers else "なし"
+    words = [f"{active[0]['branch']} に入ると自動で本番へ"]
+    if run.get("deployed_at"):
+        words.append(f"今の版は {shown(run['deployed_at'])}")
+    words += [f"直近のビルドは失敗（{shown(t['built_at'])}）" for t in active if t["status"] in FAILED]
+    if len(active) > 1:
+        words.append("トリガーが重複: " + "、".join(t["name"] for t in active))
+    if git.get("undeployed"):
+        words.append(f"main に未デプロイ {git['undeployed']}件")
     if run.get("problem"):
-        attention.append(run["problem"])
-    old = stale(item, now)
-    ready = [d["name"] for d in run.get("domains", []) if d["ready"]]
+        words.append(run["problem"])
+    return DONE, "。".join(words)
+
+
+def backup(databases: list[dict], wanted: str | None) -> tuple[str, str]:
+    """Without a named production database, one copy missing means not done."""
+    if not databases:
+        return OUT_OF_SCOPE, "データベースなし"
+    if wanted:
+        databases = [d for d in databases if d["name"] == wanted]
+        if not databases:
+            return MISSING, f"{wanted} が見つかりません"
+    without = [d["name"] for d in databases if not d["backups"]]
+    if without:
+        names = f"（{'、'.join(without)}）" if len(databases) > 1 else ""
+        return MISSING, f"Firestore の自動バックアップなし{names}"
+    plans = [f"{'毎週' + DAYS[b['day']] + '曜' if b['day'] else '毎日'}・{b['days']}日分を保存"
+             for b in databases[0]["backups"]]
+    return DONE, "、".join(plans)
+
+
+def limit(count: int | None) -> tuple[str, str]:
+    if not count:
+        return MISSING, "上限の指定なし"
+    return DONE if count <= MAX_INSTANCES else MISSING, f"最大{count}台"
+
+
+def notice(names: list[str]) -> tuple[str, str]:
+    return (DONE, "、".join(names)) if names else (MISSING, "なし")
+
+
+def setup(item: dict, trial: dict | None, setting: dict, now: datetime) -> list[tuple[str, str]]:
+    run = item["run"]
+
+    def judge(section, answer):
+        late = unconfirmed(item.get(section), now)
+        try:
+            state, words = answer()
+        except KeyError:  # Never read since the product was found.
+            return UNKNOWN, late or "まだ確認できていません"
+        return (UNKNOWN, f"{late}（{words}）") if late else (state, words)
+
+    def try_out():
+        if not trial:
+            return MISSING, "なし"
+        triggers = trial.get("build", {}).get("triggers") or []
+        return DONE, f"{triggers[0]['branch']} ブランチから自動" if triggers else trial["run"]["service"]
+
+    first = [judge("run", lambda: domain(run)),
+             judge("build", lambda: deployment(run, item["build"]["triggers"], item.get("git", {})))]
+    if not run.get("project"):  # GitHub Pages has no server.
+        return first + [(OUT_OF_SCOPE, "GitHub Pages では取れない"), (MISSING, "なし"), (OUT_OF_SCOPE, "サーバーなし"),
+                        (OUT_OF_SCOPE, "データベースなし"), (MISSING, "なし"), (OUT_OF_SCOPE, "無料")]
+    return first + [
+        judge("logs", lambda: (DONE, f"{item['logs']['retention']}日分を保存")),
+        judge("monitoring", lambda: notice(item["monitoring"]["stop"])),
+        judge("monitoring", lambda: notice(item["monitoring"]["errors"])),
+        judge("backup", lambda: backup(item["backup"]["databases"], setting.get("database"))),
+        judge("run", try_out),
+        judge("run", lambda: limit(run["max_instances"])),
+    ]
+
+
+# --- Products ------------------------------------------------------------------
+
+def use_of(item: dict, trial: dict | None, now: datetime) -> dict:
+    """Use of the real one, and errors of both."""
+    late = unconfirmed(item.get("usage"), now)
+    if late:
+        return {"use": None, "errors": None, "error_count": 0, "use_note": late}
+    use, count = {}, 0
+    for hour in item["usage"]["hours"].values():
+        for kind, number in hour.items():
+            if kind == "エラー":
+                count += number
+            else:
+                use[kind] = use.get(kind, 0) + number
+    errors, note = [{**e, "where": ""} for e in item["usage"]["errors"]], ""
+    if trial:
+        late = unconfirmed(trial.get("usage"), now)
+        if late:
+            note = f"検証環境のエラーは {late}"
+        else:
+            count += sum(hour.get("エラー", 0) for hour in trial["usage"]["hours"].values())
+            errors += [{**e, "where": "検証環境"} for e in trial["usage"]["errors"]]
+    errors.sort(key=lambda e: e["time"], reverse=True)
+    return {"use": use, "error_count": count, "use_note": note,
+            "errors": [{**e, "time": shown(e["time"])} for e in errors]}
+
+
+def service(item: dict, trial: dict | None, setting: dict, folders: dict, now: datetime) -> dict:
+    run = item["run"]
+    triggers = item.get("build", {}).get("triggers") or []
+    repository = next((t["repository"] for t in triggers if t["repository"]), None)
+    local = folders.get((repository or "").lower(), {})
+    ready = [d["name"] for d in run["domains"] if d["ready"]]
+    name = setting.get("domain") if setting.get("domain") in ready else next(iter(ready), None)
+    links = [["本番", f"https://{name}/" if name else run["url"]]]
+    if trial:
+        links.append(["検証", trial["run"]["url"]])
+    if repository:
+        links.append(["GitHub", f"https://github.com/{repository}"])
+    log = None
+    if run.get("project"):
+        log = log_link(run)
+        links += [["Cloud", f"https://console.cloud.google.com/run/detail/{run['region']}/{run['service']}"
+                            f"?project={run['project']}"], ["ログ", log]]
+    touched = [parse(t) for t in (run.get("deployed_at"), local.get("touched")) if t]
     return {
-        "name": item.get("name") or run["service"],
-        "urls": [f"https://{name}/" for name in ready] or [u for u in [run.get("url")] if u],
-        "own_domain": bool(run.get("domains")),
-        "cloud": bool(run.get("project")),
-        "place": f"{run['project']} / {run['region']}" if run.get("project") else "GitHub Pages",
-        "triggers": None if triggers is None else [
-            {**t, "label": STATUS.get(t["status"], t["status"]), "built": shown(t["built_at"]),
-             "failed": t["status"] in FAILED} for t in triggers],
-        "commit": (run.get("commit") or "")[:7],
-        "deployed": shown(run.get("deployed_at")),
-        "undeployed": git.get("undeployed"),
-        "git_note": git.get("note", ""),
-        "requests": requests if requests and "total" in requests else None,
-        "monitoring": item.get("monitoring") if "uptime" in item.get("monitoring", {}) else None,
-        "retention": item.get("logs", {}).get("retention"),
-        "logs": log_link(run),
-        "attention": attention + old,
+        "name": setting.get("name", run["service"]), "stage": setting.get("stage", "公開中"),
+        "touched": max(touched, default=None), "links": links + setting.get("links", []),
+        "folder": local.get("folder"), "setup": setup(item, trial, setting, now), "jobs": [], "log": log,
+        **(use_of(item, trial, now) if run.get("project") else
+           {"use": None, "errors": None, "error_count": 0, "use_note": ""}),
     }
 
 
+def local_product(name: str, repository: dict, setting: dict) -> dict:
+    """Something that is only on this Mac so far."""
+    github = repository.get("repository")
+    return {
+        "name": setting.get("name", name), "stage": setting.get("stage", "未公開"),
+        "touched": parse(repository.get("touched")), "folder": repository.get("folder"),
+        "links": setting.get("links", []) + ([["GitHub", f"https://github.com/{github}"]] if github else []),
+        "setup": None, "use": None, "errors": None, "error_count": 0, "use_note": "", "jobs": [], "log": None,
+    }
+
+
+def products_of(data: dict, now: datetime) -> list[dict]:
+    items, settings = data["products"], data.get("settings", {})
+    repositories = data.get("repositories", [])
+    folders = {r["repository"].lower(): r for r in reversed(repositories) if r["repository"]}
+    trials = {key: TRIAL.sub("", key) for key in items if TRIAL.search(key) and TRIAL.sub("", key) in items}
+    trial_of = {parent: items[key] for key, parent in trials.items()}
+    found, tied = {}, set()
+    for key, item in items.items():
+        run = item["run"]
+        for trigger in item.get("build", {}).get("triggers") or []:
+            tied.add((trigger["repository"] or "").lower())
+        if key in trials:
+            continue
+        setting = settings.get(f"{run.get('project', 'pages')}/{run['service']}", {})
+        product = service(item, trial_of.get(key), setting, folders, now)
+        if not setting.get("hide"):
+            found[key] = product
+    by_folder = {}
+    for repository in repositories:
+        name = Path(repository["folder"]).name
+        if (repository["repository"] or "").lower() in tied:
+            by_folder[name] = next((p for p in found.values() if p["folder"] == repository["folder"]), None)
+        elif settings.get(name, {}).get("hide"):
+            by_folder[name] = None
+        else:
+            by_folder[name] = found[name] = local_product(name, repository, settings.get(name, {}))
+    for job in data.get("jobs", []):
+        name = job["product"]
+        if name not in by_folder:
+            by_folder[name] = found[name] = local_product(name, {}, settings.get(name, {}))
+        product = by_folder[name]
+        if product is None:
+            continue
+        state, words = JOBS[job["state"]]
+        product["jobs"].append([job["name"], job["when"] + words, state])
+        if product["setup"] is None and "stage" not in settings.get(name, {}):
+            product["stage"] = "Macの仕組み"
+    oldest = datetime.min.replace(tzinfo=timezone.utc)
+    result = sorted(found.values(), key=lambda p: p["touched"] or oldest, reverse=True)
+    return [{**p, "touched": local_time(p["touched"])[:10] if p["touched"] else ""} for p in result]
+
+
 def read_operations(path: Path, now: datetime | None = None) -> dict:
-    """Products needing attention first. "problem" says why there is nothing to show."""
+    """The most recently touched first. "problem" says why there is nothing to show."""
     now = now or datetime.now(timezone.utc)
+    empty = {"products": [], "items": SETUP, "checked": "", "old": False, "unread": []}
     try:
         data = json.loads(path.read_text("utf-8"))
-        products = [product(item, now) for item in data["products"].values()]
+        products = products_of(data, now)
         checked = parse(data["checked_at"])
+        return {"products": products, "items": SETUP, "checked": local_time(checked),
+                "old": now - checked >= CONFIRMED_FOR, "unread": data.get("problems", []), "problem": ""}
     except FileNotFoundError:
-        return {"products": [], "checked": "", "old": False, "unread": [], "problem": "まだ記録がありません。"}
+        return {**empty, "problem": "まだ記録がありません。"}
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return {"products": [], "checked": "", "old": False, "unread": [], "problem": "記録を読めません。"}
-    products.sort(key=lambda p: (not p["attention"], p["name"].lower()))
-    return {"products": products, "checked": local_time(checked),
-            "old": now - checked >= CONFIRMED_FOR, "unread": data.get("problems", []), "problem": ""}
+        return {**empty, "problem": "記録を読めません。"}

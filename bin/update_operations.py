@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Record how every product is running: address, deployment, traffic, monitoring.
+"""Record every product: where it is, how far it is set up, and how it is used.
 
 Runs on the host like update_deployments.py. Finds the Cloud Run services of
 every Google Cloud project the signed-in account can see, so a new product needs
-no registration. Only reads. Works with Python 3.8+.
+no registration. Repositories and scheduled jobs of this Mac come from
+local_products.py. Only reads. Works with Python 3.8+.
 
 Each product is made of sections. A section that cannot be read keeps its last
 confirmed value and time, plus the error.
@@ -12,32 +13,40 @@ import json
 import os
 import re
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote, urlencode, urlsplit
 
-from common import HERE, REPOS, STATE_DIR, fetch, now, read_state, run, serving_commit, write_state
+from common import HERE, STATE_DIR, fetch, now, read_state, run, serving_commit, write_state
+from local_products import read_jobs, read_repositories, repository_name
 
 CONFIG = Path(os.environ.get("OPERATIONS_CONFIG", str(HERE / "operations.config.json")))
 STATE = STATE_DIR / "operations.json"
 DAYS = 7
+ERRORS = 50  # Newest ones kept with their place.
 
 
 class Disabled(Exception):
     """The project does not use this API, so there is nothing to show."""
 
 
-def get(url, token=None):
+def get(url, token=None, body=None):
     """The token goes through stdin so that it never shows in the process list."""
     header = 'header = "Authorization: Bearer %s"\n' % token if token else ""
-    data = json.loads(run("curl", "--silent", "--show-error", "--max-time", "60", "-K", "-", url, stdin=header))
-    error = data.get("error") if isinstance(data, dict) else None
-    if error:
+    send = ("--json", json.dumps(body)) if body else ()
+    for wait in (5, 20, None):
+        data = json.loads(run(
+            "curl", "--silent", "--show-error", "--max-time", "60", "-K", "-", *send, url, stdin=header))
+        error = data.get("error") if isinstance(data, dict) else None
+        if not error:
+            return data
         if any(d.get("reason") == "SERVICE_DISABLED" for d in error.get("details", [])):
             raise Disabled()
-        raise RuntimeError("%s %s" % (error.get("code"), error.get("status")))
-    return data
+        if error.get("code") not in (429, 503) or wait is None:
+            raise RuntimeError("%s %s" % (error.get("code"), error.get("status")))
+        time.sleep(wait)
 
 
 def get_all(url, key, token):
@@ -91,35 +100,73 @@ def domain(mapping):
 
 
 def monitoring_of(service, checks, policies):
+    """Who would tell us: about an outage, and about errors."""
     hosts = {urlsplit(service["url"]).hostname} | {d["name"] for d in service["domains"]}
-    own = [c for c in checks if c.get("monitoredResource", {}).get("labels", {}).get("host") in hosts]
-    own_ids = {c["name"].rsplit("/", 1)[1] for c in own}
-    other_ids = {c["name"].rsplit("/", 1)[1] for c in checks} - own_ids
-    alerts = []
+    ids = {c["name"].rsplit("/", 1)[1]: c for c in checks}
+    own = {i for i, c in ids.items() if not c.get("disabled")
+           and c.get("monitoredResource", {}).get("labels", {}).get("host") in hosts}
+    stop, errors = [], []
     for policy in policies:
+        if not policy.get("enabled", True):
+            continue
         text = json.dumps(policy.get("conditions", []))
+        watched = {i for i in ids if i in text}
         named = set(re.findall(r'service_name\s*=\s*\\"([^"\\]+)', text))
-        if any(i in text for i in other_ids) or (named and service["service"] not in named):
-            continue  # Watches another service in the same project.
-        if policy.get("enabled", True):
-            alerts.append(policy["displayName"])
-    return {"uptime": [c["displayName"] for c in own if not c.get("disabled")], "alerts": alerts}
+        if watched & own:
+            stop.append(policy["displayName"])
+        elif not watched and (not named or service["service"] in named):
+            errors.append(policy["displayName"])
+    return {"checks": len(own), "stop": stop, "errors": errors}
 
 
-def requests_of(service, series):
-    counts = {}
-    for item in series:
-        labels = item["resource"]["labels"]
-        if (labels["service_name"], labels["location"]) == (service["service"], service["region"]):
-            code = item["metric"]["labels"]["response_code_class"]
-            counts[code] = counts.get(code, 0) + sum(int(p["value"]["int64Value"]) for p in item["points"])
-    return {"days": DAYS, "total": sum(counts.values()), "errors": counts.get("5xx", 0)}
+MACHINE = re.compile(
+    r"bot\b|spider|crawl|curl|python|Go-http|node|axios|okhttp|Headless|scan|censys|monitor|preview|facebookexternalhit",
+    re.I)
 
 
-def repository_name(remote):
-    """owner/name from an HTTPS or SSH address."""
-    match = re.search(r"github\.com[:/]([^/]+/[^/]+?)(?:\.git)?/?$", remote.strip())
-    return match.group(1) if match else None
+def visitor(agent):
+    """What kind of person's use this is, or None for a machine."""
+    if agent.startswith("LineBotWebhook"):
+        return "LINE"
+    if agent.startswith("Claude-User"):
+        return "Claude"
+    if agent.startswith("Mozilla") and not MACHINE.search(agent):
+        return "ブラウザ"
+    return None
+
+
+def safe_path(url):
+    """Where an error happened, without the query or anything that looks like an ID."""
+    path = urlsplit(url).path or "/"
+    return re.sub(r"/(?=[^/]*\d)[\w.~%-]{16,}(?=/|$)", "/…", path)[:120]
+
+
+def add_usage(old, entries, end):
+    """Add new requests to hourly counts. Keeps no address and no user agent."""
+    first = (end - timedelta(days=DAYS)).strftime("%Y-%m-%dT%H")
+    hours = {h: dict(c) for h, c in (old or {}).get("hours", {}).items() if h >= first}
+    errors = [e for e in (old or {}).get("errors", []) if e["time"][:13] >= first]
+    for entry in entries:
+        request, hour = entry["httpRequest"], entry["timestamp"][:13]
+        status = request.get("status", 0)
+        if status >= 500:
+            kind = "エラー"
+            errors.append({"time": entry["timestamp"][:19] + "Z", "status": status,
+                           "method": request.get("requestMethod", ""),
+                           "path": safe_path(request.get("requestUrl", ""))})
+        else:
+            kind = visitor(request.get("userAgent", "")) if status < 400 else None
+        if kind:
+            counts = hours.setdefault(hour, {})
+            counts[kind] = counts.get(kind, 0) + 1
+    errors.sort(key=lambda e: e["time"], reverse=True)
+    return {"days": DAYS, "through": end.isoformat(), "hours": hours, "errors": errors[:ERRORS]}
+
+
+def moment(value):
+    """A Google timestamp, which may have nanoseconds, for Python 3.8."""
+    head, _, rest = value.rstrip("Z").partition(".")
+    return datetime.fromisoformat("%s.%s+00:00" % (head, (rest + "000000")[:6]))
 
 
 # --- Reading -----------------------------------------------------------------
@@ -143,6 +190,8 @@ def read_services(project, token):
                         if m["spec"]["routeName"] == name
                         and m["metadata"]["labels"]["cloud.googleapis.com/location"] == region],
             "commit": None, "deployed_at": None, "problem": None,
+            "max_instances": int(item["spec"]["template"]["metadata"].get("annotations", {}).get(
+                "autoscaling.knative.dev/maxScale", 0)) or None,
         }
         try:
             service["commit"], _ = serving_commit(item)
@@ -189,22 +238,51 @@ def read_triggers(project, regions, token):
     return result
 
 
-def read_requests(project, token):
-    end = datetime.now(timezone.utc)
-    stamp = "%Y-%m-%dT%H:%M:%SZ"
-    query = urlencode([
-        ("filter", 'metric.type="run.googleapis.com/request_count" AND resource.type="cloud_run_revision"'),
-        ("interval.startTime", (end - timedelta(days=DAYS)).strftime(stamp)),
-        ("interval.endTime", end.strftime(stamp)),
-        ("aggregation.alignmentPeriod", "%ds" % (DAYS * 86400)),
-        ("aggregation.perSeriesAligner", "ALIGN_SUM"),
-        ("aggregation.crossSeriesReducer", "REDUCE_SUM"),
-        ("aggregation.groupByFields", "metric.labels.response_code_class"),
-        ("aggregation.groupByFields", "resource.labels.service_name"),
-        ("aggregation.groupByFields", "resource.labels.location"),
-    ])
-    return get_all("https://monitoring.googleapis.com/v3/projects/%s/timeSeries?%s" % (project, query),
-                   "timeSeries", token)
+def read_usage(project, services, token, before):
+    """Requests since the last time, for every service of a project at once."""
+    # The newest entries may still be on their way.
+    end = datetime.now(timezone.utc) - timedelta(minutes=2)
+    oldest = end - timedelta(days=DAYS)
+    since = {key: max(datetime.fromisoformat(old["through"]), oldest) if (old or {}).get("through") else oldest
+             for key, old in before.items()}
+    stamp = "%Y-%m-%dT%H:%M:%S.%fZ"
+    machines = " OR ".join('httpRequest.userAgent:"%s"' % agent
+                           for agent in ("Google-Cloud-Scheduler", "GoogleStackdriverMonitoring"))
+    body = {
+        "resourceNames": ["projects/" + project], "pageSize": 1000,
+        "filter": 'resource.type="cloud_run_revision" AND logName="projects/%s/logs/run.googleapis.com%%2Frequests"'
+                  ' AND timestamp>="%s" AND timestamp<"%s" AND (httpRequest.status>=500 OR NOT (%s))' % (
+                      project, min(since.values()).strftime(stamp), end.strftime(stamp), machines)}
+    entries = []
+    while True:
+        data = get("https://logging.googleapis.com/v2/entries:list", token, body)
+        entries += data.get("entries", [])
+        if not data.get("nextPageToken"):
+            break
+        body["pageToken"] = data["nextPageToken"]
+    result = {}
+    for service in services:
+        key = (service["service"], service["region"])
+        own = [e for e in entries
+               if (e["resource"]["labels"]["service_name"], e["resource"]["labels"]["location"]) == key
+               and moment(e["timestamp"]) >= since[key]]
+        result[key] = add_usage(before[key], own, end)
+    return result
+
+
+def read_databases(project, token):
+    base = "https://firestore.googleapis.com/v1/"
+    try:
+        databases = get(base + "projects/%s/databases" % project, token).get("databases", [])
+    except Disabled:
+        return []
+    result = []
+    for database in databases:
+        schedules = get(base + database["name"] + "/backupSchedules", token).get("backupSchedules", [])
+        result.append({"name": database["name"].rsplit("/", 1)[1], "backups": [
+            {"day": (s.get("weeklyRecurrence") or {}).get("day"),
+             "days": int(float(s["retention"].rstrip("s")) // 86400)} for s in schedules]})
+    return result
 
 
 def read_monitoring(project, token):
@@ -254,7 +332,11 @@ def read_project(project, token, before, problems):
 
     add("build", lambda: read_triggers(project, {s["region"] for s in services}, token),
         lambda s, triggers: {"triggers": triggers_of(s, services, triggers)})
-    add("requests", lambda: read_requests(project, token), requests_of)
+    usage = {(s["service"], s["region"]): old.get("%s/%s/%s" % (project, s["region"], s["service"]), {}).get("usage")
+             for s in services}
+    add("usage", lambda: read_usage(project, services, token, usage),
+        lambda s, found: found[(s["service"], s["region"])])
+    add("backup", lambda: read_databases(project, token), lambda s, found: {"databases": found})
     add("monitoring", lambda: read_monitoring(project, token), lambda s, found: monitoring_of(s, *found))
     add("logs", lambda: read_retention(project, token), lambda s, found: found)
     return products
@@ -282,20 +364,6 @@ def read_page(page, before):
 
 # --- Git ---------------------------------------------------------------------
 
-def clones():
-    """Main checkouts by owner/name. A worktree has a .git file, not a folder."""
-    result = {}
-    for entry in sorted(REPOS.iterdir()):
-        if (entry / ".git").is_dir() and not entry.is_symlink():
-            try:
-                name = repository_name(run("git", "-C", str(entry), "remote", "get-url", "origin"))
-            except RuntimeError:
-                continue
-            if name:
-                result.setdefault(name.lower(), entry)
-    return result
-
-
 def undeployed(folder, commit, inside=""):
     """How many commits on main are not deployed, looking only at the deployed folder."""
     git = ("git", "-C", str(folder))
@@ -306,8 +374,7 @@ def undeployed(folder, commit, inside=""):
     return int(run(*git, "rev-list", "--count", "--no-merges", full + "..origin/main", *paths))
 
 
-def compare(products, before):
-    folders = clones()
+def compare(products, before, folders):
     fetched = {}
     for key, product in products.items():
         triggers = product.get("build", {}).get("triggers") or []
@@ -346,13 +413,14 @@ def main():
             products.update(found)
     for page in config.get("pages", []):
         products.update(read_page(page, before))
-    compare(products, before)
-    for product in products.values():
-        run_ = product["run"]
-        product["name"] = config.get("names", {}).get(
-            "%s/%s" % (run_.get("project", "pages"), run_["service"]), run_["service"])
-    write_state(STATE, {"checked_at": now(), "problems": sorted(problems), "products": products})
-    errors = len(problems) + sum("error" in s for p in products.values() for s in p.values() if isinstance(s, dict))
+    repositories = read_repositories()
+    compare(products, before, {r["repository"].lower(): Path(r["folder"])
+                               for r in reversed(repositories) if r["repository"]})
+    write_state(STATE, {
+        "checked_at": now(), "problems": sorted(problems), "products": products,
+        "repositories": repositories, "jobs": read_jobs(config.get("jobs", {})),
+        "settings": config.get("products", {})})
+    errors = len(problems) + sum("error" in s for p in products.values() for s in p.values())
     print("%d件を記録しました（読めなかった項目 %d件）" % (len(products), errors))
     return 1 if errors else 0
 
