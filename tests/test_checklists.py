@@ -45,6 +45,13 @@ def test_answers_and_records(tmp_path):
     assert found["README"] == ("done", "見た（12/28 meが確認）")
 
 
+def test_condition_is_shown_until_somebody_looks(tmp_path):
+    before = shown(tmp_path, item())["利用規約"]
+    after = shown(tmp_path, item(), reviews={"W15": review("missing")})["利用規約"]
+    assert before[0] == "unknown" and "入口" in before[1] and "リンク" in before[1]
+    assert after == ("missing", "見た（12/28 meが確認）")
+
+
 def test_record_about_an_answer_ends_with_it(tmp_path):
     records = {"S01": review("done", "見つかったもの: a")}
     same = shown(tmp_path, item(), {"S01": {"state": "missing", "words": "見つかったもの: a"}}, records)
@@ -192,12 +199,15 @@ def test_failure_keeps_the_last_answer(monkeypatch):
     assert found["W01"]["state"] == found["S03"]["state"] == "unknown"
 
 
-def test_record(tmp_path, monkeypatch):
+def test_record(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(record_check, "STATE_DIR", tmp_path)
     shown(tmp_path, item(), {"S01": {"state": "missing", "words": "見つかった"}}, settings={"p/alpha": {"name": "アルファ"}})
     assert record_check.main(["アルファ", "S01", "done", "偽の値", "--by", "me"]) == 0
     assert record_check.main(["alpha", "O01", "done", "ある", "--by", "me"]) == 0
     saved = json.loads((tmp_path / "reviews.json").read_text())[KEY]
     assert saved["S01"]["about"] == "見つかった" and saved["O01"]["about"] is None
+    assert "条件" not in capsys.readouterr().out
+    assert record_check.main(["alpha", "W15", "missing", "リンクがない", "--by", "me"]) == 0
+    assert "入口" in capsys.readouterr().out
     assert "絞れません" in record_check.main(["beta", "O01", "done", "ある", "--by", "me"])
     assert "項目" in record_check.main(["alpha", "X99", "done", "ある", "--by", "me"])
