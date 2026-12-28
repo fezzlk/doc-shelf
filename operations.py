@@ -132,7 +132,7 @@ def setup(item: dict, trial: dict | None, setting: dict, now: datetime) -> list[
 
 # --- Checklists: an automatic answer, or what somebody saw ---------------------
 
-def check(needs: str | None, item: dict, setting: dict, answer: dict | None, review: dict | None,
+def check(needs: str | None, rule: str | None, item: dict, setting: dict, answer: dict | None, review: dict | None,
           now: datetime) -> tuple[str, str]:
     if needs in {"server", "database"} and not item["run"].get("project"):
         return OUT_OF_SCOPE, "サーバーなし"
@@ -149,7 +149,7 @@ def check(needs: str | None, item: dict, setting: dict, answer: dict | None, rev
         day = review["date"][5:].replace("-", "/")
         return review["state"], f"{review['words']}（{day} {review['by']}が確認）"
     if answer is None or checked is None:
-        return UNKNOWN, (answer or {}).get("words") or "まだ調べていません"
+        return UNKNOWN, (answer or {}).get("words") or (f"まだ調べていません。済みの条件: {rule}" if rule else "まだ調べていません")
     if not fresh:
         return UNKNOWN, f"{local_time(checked)} の確認が最後です（{answer['words']}）"
     return answer["state"], answer["words"]
@@ -157,7 +157,8 @@ def check(needs: str | None, item: dict, setting: dict, answer: dict | None, rev
 
 def checklists(item: dict, setting: dict, answers: dict, reviews: dict, now: datetime) -> list[dict]:
     return [{"title": part["title"], "items": [
-        [i["title"], *check(i.get("needs"), item, setting, answers.get(i["id"]), reviews.get(i["id"]), now)]
+        [i["title"], *check(i.get("needs"), i.get("rule"), item, setting,
+                          answers.get(i["id"]), reviews.get(i["id"]), now)]
         for i in part["items"]]} for part in CHECKLISTS]
 
 

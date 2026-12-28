@@ -43,6 +43,8 @@ def main(arguments=None):
         "about": answer.get("words") if items[given.item]["how"] == "auto" else None}
     write_state(STATE_DIR / "reviews.json", reviews)
     print(keys[0], items[given.item]["title"], "を記録しました")
+    if items[given.item].get("rule"):
+        print("済みの条件:", items[given.item]["rule"])
     return 0
 
 
