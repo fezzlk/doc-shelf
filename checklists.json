@@ -1,0 +1,50 @@
+[
+  {"title": "Webサイト", "items": [
+      {"id": "W01", "title": "ページの名前", "how": "auto"},
+      {"id": "W02", "title": "ファビコン", "how": "auto"},
+      {"id": "W03", "title": "ホーム画面のアイコン", "how": "auto"},
+      {"id": "W04", "title": "言語の指定", "how": "auto"},
+      {"id": "W05", "title": "スマホの表示幅", "how": "auto"},
+      {"id": "W06", "title": "何のサービスか分かる", "how": "person", "needs": "visitors"},
+      {"id": "W07", "title": "説明文", "how": "auto", "needs": "visitors"},
+      {"id": "W08", "title": "共有したときの表示", "how": "auto", "needs": "visitors"},
+      {"id": "W09", "title": "robots.txt", "how": "auto", "needs": "visitors"},
+      {"id": "W10", "title": "サイトマップ", "how": "auto", "needs": "visitors"},
+      {"id": "W11", "title": "正式なURL", "how": "auto", "needs": "visitors"},
+      {"id": "W12", "title": "ページごとの名前", "how": "person", "needs": "visitors"},
+      {"id": "W13", "title": "HTTPS", "how": "auto"},
+      {"id": "W14", "title": "プライバシーポリシー", "how": "person", "needs": "visitors"},
+      {"id": "W15", "title": "利用規約", "how": "person", "needs": "visitors"},
+      {"id": "W16", "title": "問い合わせ先", "how": "person", "needs": "visitors"},
+      {"id": "W17", "title": "安全のためのヘッダー", "how": "auto"},
+      {"id": "W18", "title": "ないページの応答", "how": "auto"},
+      {"id": "W19", "title": "ないページの案内", "how": "person"},
+      {"id": "W20", "title": "圧縮", "how": "auto"},
+      {"id": "W21", "title": "静的ファイルの保存期間", "how": "auto"},
+      {"id": "W22", "title": "スマホで崩れない", "how": "person"},
+      {"id": "W23", "title": "読みやすさ・操作", "how": "person"}
+  ]},
+  {"title": "セキュリティ", "items": [
+      {"id": "S01", "title": "秘密情報がGitにない", "how": "auto"},
+      {"id": "S02", "title": "秘密情報の渡し方", "how": "auto", "needs": "server"},
+      {"id": "S03", "title": "実行アカウント", "how": "auto", "needs": "server"},
+      {"id": "S04", "title": "公開範囲", "how": "person"},
+      {"id": "S05", "title": "他人のデータが見えない", "how": "person", "needs": "server"},
+      {"id": "S06", "title": "データベースの直接アクセス", "how": "auto", "needs": "database"},
+      {"id": "S07", "title": "外からの通知の確認", "how": "person", "needs": "server"},
+      {"id": "S08", "title": "部品の弱点", "how": "auto"},
+      {"id": "S09", "title": "連打・使いすぎの歯止め", "how": "person", "needs": "server"}
+  ]},
+  {"title": "そのほかの開発・運用", "items": [
+      {"id": "O01", "title": "README", "how": "person"},
+      {"id": "O02", "title": "1コマンドで起動", "how": "person"},
+      {"id": "O03", "title": "自動テスト", "how": "auto"},
+      {"id": "O04", "title": "mainの保護", "how": "auto"},
+      {"id": "O05", "title": "設計書", "how": "auto"},
+      {"id": "O06", "title": "前の版に戻す手順", "how": "person"},
+      {"id": "O07", "title": "データを戻す練習", "how": "person", "needs": "database"},
+      {"id": "O08", "title": "デプロイの重複", "how": "auto", "needs": "server"},
+      {"id": "O09", "title": "待機中の課金", "how": "auto", "needs": "server"},
+      {"id": "O10", "title": "古いイメージの削除", "how": "auto", "needs": "server"}
+  ]}
+]

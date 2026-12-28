@@ -4,7 +4,7 @@ An answer older than an hour is shown as unconfirmed, never as current.
 """
 import json
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote
 
@@ -17,6 +17,8 @@ FAILED = {"FAILURE", "INTERNAL_ERROR", "TIMEOUT", "EXPIRED"}
 DAYS = {"SUNDAY": "日", "MONDAY": "月", "TUESDAY": "火", "WEDNESDAY": "水",
         "THURSDAY": "木", "FRIDAY": "金", "SATURDAY": "土"}
 JOBS = {"ok": (DONE, ""), "failed": (MISSING, "・前回は失敗"), "unloaded": (MISSING, "・登録されていない")}
+CHECKED_FOR = timedelta(hours=49)  # The checklists are judged once a day.
+CHECKLISTS = json.loads((Path(__file__).parent / "checklists.json").read_text("utf-8"))
 TRIAL = re.compile(r"-(verification|staging)$")
 
 
@@ -128,6 +130,37 @@ def setup(item: dict, trial: dict | None, setting: dict, now: datetime) -> list[
     ]
 
 
+# --- Checklists: an automatic answer, or what somebody saw ---------------------
+
+def check(needs: str | None, item: dict, setting: dict, answer: dict | None, review: dict | None,
+          now: datetime) -> tuple[str, str]:
+    if needs in {"server", "database"} and not item["run"].get("project"):
+        return OUT_OF_SCOPE, "サーバーなし"
+    if needs == "database" and item.get("backup", {}).get("databases") == []:
+        return OUT_OF_SCOPE, "データベースなし"
+    if needs == "visitors" and setting.get("private"):
+        return OUT_OF_SCOPE, "自分専用"
+    checked = parse((answer or {}).get("checked_at"))
+    fresh = checked is not None and now - checked < CHECKED_FOR
+    if fresh and answer["state"] == OUT_OF_SCOPE:
+        return OUT_OF_SCOPE, answer["words"]
+    # A record about an automatic answer counts only for that answer.
+    if review and (review["about"] is None or fresh and review["about"] == answer["words"]):
+        day = review["date"][5:].replace("-", "/")
+        return review["state"], f"{review['words']}（{day} {review['by']}が確認）"
+    if answer is None or checked is None:
+        return UNKNOWN, (answer or {}).get("words") or "まだ調べていません"
+    if not fresh:
+        return UNKNOWN, f"{local_time(checked)} の確認が最後です（{answer['words']}）"
+    return answer["state"], answer["words"]
+
+
+def checklists(item: dict, setting: dict, answers: dict, reviews: dict, now: datetime) -> list[dict]:
+    return [{"title": part["title"], "items": [
+        [i["title"], *check(i.get("needs"), item, setting, answers.get(i["id"]), reviews.get(i["id"]), now)]
+        for i in part["items"]]} for part in CHECKLISTS]
+
+
 # --- Products ------------------------------------------------------------------
 
 def use_of(item: dict, trial: dict | None, now: datetime) -> dict:
@@ -155,7 +188,7 @@ def use_of(item: dict, trial: dict | None, now: datetime) -> dict:
             "errors": [{**e, "time": shown(e["time"])} for e in errors]}
 
 
-def service(item: dict, trial: dict | None, setting: dict, folders: dict, now: datetime) -> dict:
+def service(item: dict, trial: dict | None, setting: dict, folders: dict, checks: list, now: datetime) -> dict:
     run = item["run"]
     triggers = item.get("build", {}).get("triggers") or []
     repository = next((t["repository"] for t in triggers if t["repository"]), None)
@@ -176,7 +209,7 @@ def service(item: dict, trial: dict | None, setting: dict, folders: dict, now: d
     return {
         "name": setting.get("name", run["service"]), "stage": setting.get("stage", "公開中"),
         "touched": max(touched, default=None), "links": links + setting.get("links", []),
-        "folder": local.get("folder"), "setup": setup(item, trial, setting, now), "jobs": [], "log": log,
+        "folder": local.get("folder"), "setup": setup(item, trial, setting, now), "jobs": [], "log": log, "checks": checks,
         **(use_of(item, trial, now) if run.get("project") else
            {"use": None, "errors": None, "error_count": 0, "use_note": ""}),
     }
@@ -189,11 +222,11 @@ def local_product(name: str, repository: dict, setting: dict) -> dict:
         "name": setting.get("name", name), "stage": setting.get("stage", "未公開"),
         "touched": parse(repository.get("touched")), "folder": repository.get("folder"),
         "links": setting.get("links", []) + ([["GitHub", f"https://github.com/{github}"]] if github else []),
-        "setup": None, "use": None, "errors": None, "error_count": 0, "use_note": "", "jobs": [], "log": None,
+        "setup": None, "use": None, "errors": None, "error_count": 0, "use_note": "", "jobs": [], "log": None, "checks": [],
     }
 
 
-def products_of(data: dict, now: datetime) -> list[dict]:
+def products_of(data: dict, answers: dict, reviews: dict, now: datetime) -> list[dict]:
     items, settings = data["products"], data.get("settings", {})
     repositories = data.get("repositories", [])
     folders = {r["repository"].lower(): r for r in reversed(repositories) if r["repository"]}
@@ -207,7 +240,8 @@ def products_of(data: dict, now: datetime) -> list[dict]:
         if key in trials:
             continue
         setting = settings.get(f"{run.get('project', 'pages')}/{run['service']}", {})
-        product = service(item, trial_of.get(key), setting, folders, now)
+        checks = checklists(item, setting, answers.get(key, {}), reviews.get(key, {}), now)
+        product = service(item, trial_of.get(key), setting, folders, checks, now)
         if not setting.get("hide"):
             found[key] = product
     by_folder = {}
@@ -235,13 +269,22 @@ def products_of(data: dict, now: datetime) -> list[dict]:
     return [{**p, "touched": local_time(p["touched"])[:10] if p["touched"] else ""} for p in result]
 
 
+def read_other(path: Path) -> dict:
+    """Without a file nothing was checked yet. A broken one is an error to show."""
+    try:
+        return json.loads(path.read_text("utf-8"))
+    except FileNotFoundError:
+        return {}
+
+
 def read_operations(path: Path, now: datetime | None = None) -> dict:
     """The most recently touched first. "problem" says why there is nothing to show."""
     now = now or datetime.now(timezone.utc)
     empty = {"products": [], "items": SETUP, "checked": "", "old": False, "unread": []}
     try:
         data = json.loads(path.read_text("utf-8"))
-        products = products_of(data, now)
+        answers = read_other(path.with_name("checklists.json")).get("products", {})
+        products = products_of(data, answers, read_other(path.with_name("reviews.json")), now)
         checked = parse(data["checked_at"])
         return {"products": products, "items": SETUP, "checked": local_time(checked),
                 "old": now - checked >= CONFIRMED_FOR, "unread": data.get("problems", []), "problem": ""}

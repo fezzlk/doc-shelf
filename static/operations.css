@@ -73,6 +73,7 @@ dialog li{display:grid;grid-template-columns:22px 7em 1fr;gap:10px;padding:9px 0
 dialog li.hit{background:var(--soft);margin:0 -10px;padding:9px 10px;border-radius:8px}
 dialog .mark{margin-top:1px}dialog li span{overflow-wrap:anywhere}
 dialog .errs li{grid-template-columns:1fr;gap:2px}dialog .errs p{margin-top:10px}
+summary{min-height:48px;display:flex;align-items:center;justify-content:space-between;cursor:pointer;font-weight:600;border-bottom:1px solid var(--line)}summary::-webkit-details-marker{display:none}summary::after{content:"＋";color:var(--sub);font-weight:400}details[open]>summary::after{content:"−"}details li{grid-template-columns:22px 8em 1fr}details[open]{margin-bottom:14px}
 code{font-family:ui-monospace,Menlo,monospace;font-size:13px;overflow-wrap:anywhere}
 .under{text-decoration:underline;text-underline-offset:3px}
 
